@@ -49,13 +49,13 @@ details{margin-top:10px;color:var(--mut);font-size:12.5px}
   </div>
   <div class="card">
     <h2>2. Buzón de envíos</h2>
-    <p class="hint">Repositorio privado de GitHub donde llegan los reportes y la llave de acceso del teléfono (solo permiso sobre ese repositorio).</p>
+    <p class="hint">Repositorio de GitHub donde llegan los reportes. Todo viaja cifrado desde el teléfono: solo la importación a la plataforma puede abrirlos.</p>
     <div class="g">
       <label><span>Cuenta de GitHub</span><input id="o" autocomplete="off"></label>
-      <label><span>Repositorio del buzón</span><input id="r" value="boom-inspector-datos" autocomplete="off"></label>
+      <label><span>Repositorio del buzón</span><input id="r" value="boom-inspector-buzon" autocomplete="off"></label>
       <label class="full"><span>Llave de acceso (token de GitHub)</span><input id="t" type="password" placeholder="github_pat_…" autocomplete="off"></label>
     </div>
-    <details><summary>¿Cómo se obtiene la llave?</summary><ol><li>GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li><li>Repository access: <b>Only select repositories</b> → el repositorio del buzón.</li><li>Permissions → Repository → <b>Contents: Read and write</b>.</li><li>Genera, copia la llave y pégala arriba. Si el teléfono se pierde, borra la llave en GitHub y el teléfono queda sin acceso.</li></ol></details>
+    <details><summary>¿Cómo se obtiene la llave?</summary><ol><li>GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li><li>Repository access: <b>Only select repositories</b> → <b>boom-inspector-buzon</b>.</li><li>Permissions → Repository → <b>Contents: Read and write</b>.</li><li>Genera, copia la llave y pégala arriba. Si el teléfono se pierde, borra la llave en GitHub y el teléfono queda sin acceso.</li></ol></details>
     <div class="btns"><button class="p" id="go">Verificar y generar enlace</button></div>
     <div id="msg"></div>
   </div>
@@ -83,7 +83,6 @@ details{margin-top:10px;color:var(--mut);font-size:12.5px}
       if(res.status===404){msg('La llave no tiene acceso a '+d.o+'/'+d.r+'. Revisa que el repositorio esté seleccionado al crear la llave.','err');return;}
       if(!res.ok){msg('GitHub respondió '+res.status+'.','err');return;}
       var j=await res.json();
-      if(!j.private){msg('Atención: el repositorio '+d.r+' es público. Hazlo privado antes de usarlo como buzón.','err');return;}
     }catch(e){msg('No se pudo verificar: '+e.message,'err');return;}
     var code='BOOMINS1.'+b64u(JSON.stringify(d));
     var link=new URL('./',location.href).href+'#act='+code;

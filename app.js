@@ -800,7 +800,7 @@ DB.del=async function(k){try{const db=await this.open();await new Promise((res,r
 /* ----- cifrado del acceso (el token solo queda en el teléfono, cifrado con el código del inspector) ----- */
 const te=new TextEncoder(),td=new TextDecoder();
 const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
-const toB64=u=>{let s='';u.forEach(c=>{s+=String.fromCharCode(c);});return btoa(s);};
+const toB64=u=>{let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s);};
 const fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function pinKey(pin,salt){const k=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
 async function seal(pin,secret){const salt=rnd(16),iv=rnd(12),k=await pinKey(pin,salt);const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,te.encode(secret)));return {salt:toB64(salt),iv:toB64(iv),ct:toB64(ct)};}
@@ -1011,29 +1011,47 @@ async function gh(method,path,body){
   if(!r.ok){const e=new Error((j&&j.message)||('HTTP '+r.status));e.status=r.status;throw e;}
   return j;
 }
-const cpath=p=>`/repos/${encodeURIComponent(cfg.o)}/${encodeURIComponent(cfg.r)}/contents/${p.split('/').map(encodeURIComponent).join('/')}`;
+/* Buzón de Operaciones: repositorio público en GitHub, pero todo viaja cifrado (solo la importación tiene la llave privada) */
+const BUZON={"o":"boom-operaciones","r":"boom-inspector-buzon","pub":{"kty":"EC","x":"Hqv4d51TjMRcpWdfp5aPKQ9w540uGyOMMP5sglu5-uw","y":"4hQLqF0Khj_81qnpommcIdQhwUs2nLhXLntmwsUdux4","crv":"P-256"}};
+const cpath=p=>`/repos/${encodeURIComponent(BUZON.o)}/${encodeURIComponent(BUZON.r)}/contents/${p.split('/').map(encodeURIComponent).join('/')}`;
 async function putFile(path,b64,msg,overwrite){
-  const body={message:msg,content:b64};if(cfg.b)body.branch=cfg.b;
+  const body={message:msg,content:b64};
   try{return await gh('PUT',cpath(path),body);}
   catch(e){
     if(e.status!==422&&e.status!==409)throw e;
-    const cur=await gh('GET',cpath(path)+(cfg.b?'?ref='+encodeURIComponent(cfg.b):''));
+    const cur=await gh('GET',cpath(path));
     if(!overwrite)return cur;                          // ya estaba subido (reintento)
     body.sha=cur.sha;return await gh('PUT',cpath(path),body);
   }
 }
 const utf8b64=s=>btoa(unescape(encodeURIComponent(s)));
+/* cifrado: ECDH P-256 efímera + HKDF-SHA256 + AES-256-GCM; la clave del reporte se conserva para reintentos */
+async function repKey(d){
+  if(d._enc&&d._enc.k&&d._enc.epk)return {key:await crypto.subtle.importKey('raw',fromB64(d._enc.k),'AES-GCM',false,['encrypt']),epk:d._enc.epk};
+  const pub=await crypto.subtle.importKey('jwk',BUZON.pub,{name:'ECDH',namedCurve:'P-256'},false,[]);
+  const eph=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'ECDH',public:pub},eph.privateKey,256);
+  const hk=await crypto.subtle.importKey('raw',bits,'HKDF',false,['deriveBits']);
+  const raw=new Uint8Array(await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',salt:te.encode(d.rid),info:te.encode('boom-inspector-v1')},hk,256));
+  const j=await crypto.subtle.exportKey('jwk',eph.publicKey),epk={kty:j.kty,crv:j.crv,x:j.x,y:j.y};
+  d._enc={k:toB64(raw),epk};
+  return {key:await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt']),epk};
+}
+async function encB64(key,bytes){
+  const iv=rnd(12),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,bytes));
+  const out=new Uint8Array(12+ct.length);out.set(iv,0);out.set(ct,12);return toB64(out);
+}
 function payloadOf(d,sentAt){
   const data=JSON.parse(JSON.stringify(d));
-  delete data._up;data.novedades=reportNovs(data);data.estado='Borrador';data.emitido='';
-  data.novedades.forEach(n=>{n.fotos=n.fotos.map(f=>({id:f.id,w:f.w,h:f.h,caption:f.caption||'',file:`fotos/${f.id}.jpg`}));});
-  return {v:1,app:'boom-inspector',appv:APPV,rid:d.rid,numero:d.numero,enviado:sentAt,
+  delete data._up;delete data._enc;data.novedades=reportNovs(data);data.estado='Borrador';data.emitido='';
+  data.novedades.forEach(n=>{n.fotos=n.fotos.map(f=>({id:f.id,w:f.w,h:f.h,caption:f.caption||'',file:`${f.id}.bin`}));});
+  return {v:2,app:'boom-inspector',appv:APPV,rid:d.rid,numero:d.numero,enviado:sentAt,
     inspector:{nombre:cfg.n,cargo:cfg.c,usuario:cfg.u},movimiento:movLbl(d.origen),data};
 }
 function friendly(e){
   if(!navigator.onLine)return 'Sin señal en este momento.';
   if(e&&(e.status===401||e.status===403))return 'El acceso de esta app fue revocado o venció. Pide un nuevo enlace de activación.';
-  if(e&&e.status===404)return 'No se encontró el buzón de Operaciones. Pide un nuevo enlace de activación.';
+  if(e&&e.status===404)return 'No se encontró el buzón de Operaciones o la llave no tiene acceso a él. Avisa al Área de operaciones y proyectos.';
   return 'No se pudo conectar ('+errMsg(e)+').';
 }
 async function pushReport(rid,progress){
@@ -1044,15 +1062,21 @@ async function pushReport(rid,progress){
     const d=await DB.get('r:'+rid),it=idx.find(x=>x.rid===rid);if(!d||!it)throw new Error('reporte no encontrado');
     if(!navigator.onLine)throw Object.assign(new Error('sin señal'),{status:0});
     d._up=d._up||{};
+    const {key,epk}=await repKey(d);await DB.set('r:'+rid,d);
+    if(!d._up._llave){
+      progress&&progress('Preparando envío cifrado…');
+      await putFile(`entrantes/${rid}/llave.json`,utf8b64(JSON.stringify({v:1,alg:'ECDH-ES P-256 + HKDF-SHA256 + AES-256-GCM',epk})),'Envío',false);
+      d._up._llave=1;await DB.set('r:'+rid,d);
+    }
     const fotos=reportNovs(d).flatMap(n=>n.fotos);
     for(let k=0;k<fotos.length;k++){
       const f=fotos[k];if(d._up[f.id])continue;
       progress&&progress(`Subiendo foto ${k+1} de ${fotos.length}…`);
-      await putFile(`entrantes/${rid}/fotos/${f.id}.jpg`,f.src.slice(f.src.indexOf(',')+1),`Foto ${k+1} · ${d.numero}`,false);
+      await putFile(`entrantes/${rid}/${f.id}.bin`,await encB64(key,fromB64(f.src.slice(f.src.indexOf(',')+1))),'Envío',false);
       d._up[f.id]=1;await DB.set('r:'+rid,d);
     }
     progress&&progress('Enviando reporte…');
-    await putFile(`entrantes/${rid}/reporte.json`,utf8b64(JSON.stringify(payloadOf(d,it.enviado||new Date().toISOString()),null,1)),`Reporte ${d.numero} · ${eqLabel(d.equipo)} · ${movLbl(d.origen)}`,true);
+    await putFile(`entrantes/${rid}/reporte.bin`,await encB64(key,te.encode(JSON.stringify(payloadOf(d,it.enviado||new Date().toISOString())))),'Envío',true);
     it.st='enviado';it.subido=new Date().toISOString();delete it.err;await saveIdx();
     return {ok:true};
   }catch(e){
@@ -1072,15 +1096,21 @@ async function processQueue(){
     }
   }finally{qBusy=false;}
 }
+/* limpieza: 15 días después de enviado, el reporte cifrado se borra del buzón (ya fue importado; la copia sigue en el teléfono) */
+const LIMPIAR_DIAS=15;let cleanBusy=false;
 async function syncReceipts(){
-  if(!token||!navigator.onLine)return;
-  const pend=idx.filter(x=>x.st==='enviado');if(!pend.length)return;
+  if(cleanBusy||!token||!navigator.onLine)return;cleanBusy=true;
   try{
-    const list=await gh('GET',cpath('procesados')+(cfg.b?'?ref='+encodeURIComponent(cfg.b):''));
-    const names=new Set((list||[]).map(f=>String(f.name).replace(/\.json$/,'')));
-    let ch=false;pend.forEach(x=>{if(names.has(x.rid)){x.st='plataforma';ch=true;}});
-    if(ch){await saveIdx();if(document.body.dataset.scr==='home')renderHome();}
-  }catch(_){}
+    const lim=Date.now()-LIMPIAR_DIAS*864e5;
+    const viejos=idx.filter(x=>x.st==='enviado'&&!x.limpio&&x.subido&&Date.parse(x.subido)<lim).slice(0,3);
+    for(const it of viejos){
+      let list=[];
+      try{list=await gh('GET',cpath(`entrantes/${it.rid}`));}catch(e){if(e.status===404){it.limpio=true;continue;}throw e;}
+      for(const f of (Array.isArray(list)?list:[]))await gh('DELETE',cpath(f.path),{message:'Limpieza',sha:f.sha});
+      it.limpio=true;
+    }
+    if(viejos.length)await saveIdx();
+  }catch(e){console.warn('limpieza',e);}finally{cleanBusy=false;}
 }
 
 /* ----- pantalla de enviado ----- */
@@ -1093,7 +1123,7 @@ async function sentView(rid,o){
   const ph=o.phase||(it.st==='cola'?'queued':'done');
   const head=ph==='sending'?`<div class="i-ok s"><span class="spin"></span></div><h2>Enviando…</h2><p class="i-num">${esc(it.numero)} · ${esc(it.eq)}</p><p>${esc(o.msg||'')}</p>`
     :ph==='queued'?`<div class="i-ok q">${Q_SVG}</div><h2>Guardado, por enviar</h2><p class="i-num">${esc(it.numero)} · ${esc(it.eq)}</p><p>Quedó en cola en el teléfono y se enviará solo cuando haya conexión.</p>${(o.err||it.err)?`<div class="i-err">${esc(o.err||it.err)}</div>`:''}`
-    :`<div class="i-ok">${OK_SVG}</div><h2>${it.st==='plataforma'?'Ya está en la plataforma':'Reporte enviado'}</h2><p class="i-num">${esc(it.numero)} · ${esc(it.eq)}</p><p>${it.st==='plataforma'?'Operaciones ya lo tiene en la plataforma de Reporte de novedades.':`Quedó enviado a Operaciones con sus ${it.nNov} novedad${it.nNov===1?'':'es'} y ${it.nFotos} foto${it.nFotos===1?'':'s'}. Aparecerá en la plataforma en menos de una hora.`}</p>`;
+    :`<div class="i-ok">${OK_SVG}</div><h2>${it.st==='plataforma'?'Ya está en la plataforma':'Reporte enviado'}</h2><p class="i-num">${esc(it.numero)} · ${esc(it.eq)}</p><p>${it.st==='plataforma'?'Operaciones ya lo tiene en la plataforma de Reporte de novedades.':`Quedó enviado a Operaciones con sus ${it.nNov} novedad${it.nNov===1?'':'es'} y ${it.nFotos} foto${it.nFotos===1?'':'s'}. Viajó cifrado y llega a la plataforma en la siguiente hora (de 6 a. m. a 8 p. m.).`}</p>`;
   b.innerHTML=head+`<div class="i-sum"><div><span>Movimiento</span><b>${esc(it.mov)}</b></div><div><span>Estado del equipo</span><b>${esc(d.estadoEquipo||'—')}</b></div><div><span>Prioridad</span><b>${pr?esc(pr.k):'—'}</b></div><div><span>${it.st==='cola'?'Guardado':'Enviado'}</span><b>${esc(when(it.subido||it.enviado))}</b></div></div>`
     +(ph==='sending'?'':`${ph==='queued'&&navigator.onLine?'<button type="button" class="btn dark" data-s="retry">Reintentar ahora</button>':''}<button type="button" class="btn primary" data-s="pdf">Descargar PDF</button>${canShareFiles()?'<button type="button" class="btn wa" data-s="share">Compartir por WhatsApp</button>':''}<button type="button" class="btn ln" data-s="view">Ver reporte</button><button type="button" class="btn ln" data-s="home">Volver al inicio</button>`)
     +'<p class="i-foot">Si no hay señal, el reporte queda en cola en el teléfono y se envía solo cuando vuelva la conexión.</p>';
@@ -1142,6 +1172,6 @@ if('serviceWorker' in navigator&&location.protocol==='https:'&&!window.__NO_SW){
   const hadCtl=!!navigator.serviceWorker.controller;let reloaded=false;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadCtl||reloaded||pendingAct||document.body.dataset.scr==='edit'||document.body.dataset.scr==='sent')return;reloaded=true;location.reload();});
 }
-window.__INSP={get state(){return state;},get idx(){return idx;},get cfg(){return cfg;},parseAct,payloadOf,pushReport};
+window.__INSP={get state(){return state;},get idx(){return idx;},get cfg(){return cfg;},parseAct,payloadOf,pushReport,syncReceipts,saveIdx};
 init();
 })();
