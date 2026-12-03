@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BOOM · Activar inspector</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+:root{--o:#FF7900;--k:#121212;--ln:#E2E2DE;--mut:#6F6F6A}
+*{box-sizing:border-box}
+body{margin:0;background:#EDEDEA;color:#1B1B1B;font:14px/1.45 "Segoe UI",Roboto,Arial,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:12px 22px;background:var(--k);color:#fff;border-bottom:3px solid var(--o)}
+header img{height:30px}
+header b{display:block;font-size:15px}
+header span{font-size:12px;color:#A5A5A0}
+main{max-width:720px;margin:24px auto;padding:0 16px 60px}
+.card{margin-bottom:16px;padding:20px;border:1px solid var(--ln);border-radius:12px;background:#fff}
+h2{margin:0 0 4px;font-size:15px;text-transform:uppercase;letter-spacing:.5px}
+.hint{margin:0 0 14px;color:var(--mut);font-size:13px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label{display:block}
+label span{display:block;margin-bottom:5px;font-size:11.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#55554F}
+input,textarea{width:100%;padding:10px 11px;border:1px solid #D5D5D0;border-radius:7px;font:14px "Segoe UI",Roboto,Arial,sans-serif}
+textarea{min-height:90px;font-size:12px;word-break:break-all}
+.full{grid-column:1/-1}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+button,a.btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border:0;border-radius:8px;font:700 14px "Segoe UI",Roboto,Arial,sans-serif;cursor:pointer;text-decoration:none}
+.p{background:var(--o);color:var(--k)}.d{background:var(--k);color:#fff}.w{background:#25D366;color:#0B3D1E}
+.msg{margin-top:12px;padding:10px 12px;border-radius:8px;font-size:13px}
+.msg.ok{background:#E3F2E5;color:#1E6B26}.msg.err{background:#FDECEC;color:#8E1B1B}
+ol{margin:0;padding-left:20px}
+details{margin-top:10px;color:var(--mut);font-size:12.5px}
+@media (max-width:600px){.g{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><img id="lg" alt="BOOM"><div><b>Activar un inspector</b><span>App del Inspector · Área de operaciones y proyectos</span></div></header>
+<main>
+  <div class="card">
+    <h2>1. Datos del inspector</h2>
+    <p class="hint">Aparecen en "Elaborado por" de cada reporte que él envíe.</p>
+    <div class="g">
+      <label><span>Nombre completo</span><input id="n" autocomplete="off"></label>
+      <label><span>Cargo</span><input id="c" value="Inspector de equipos"></label>
+      <label><span>Usuario</span><input id="u" placeholder="inspector.patio" autocomplete="off"></label>
+      <label><span>Prefijo de numeración</span><input id="p" value="INS" maxlength="6"></label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>2. Buzón de envíos</h2>
+    <p class="hint">Repositorio privado de GitHub donde llegan los reportes y la llave de acceso del teléfono (solo permiso sobre ese repositorio).</p>
+    <div class="g">
+      <label><span>Cuenta de GitHub</span><input id="o" autocomplete="off"></label>
+      <label><span>Repositorio del buzón</span><input id="r" value="boom-inspector-datos" autocomplete="off"></label>
+      <label class="full"><span>Llave de acceso (token de GitHub)</span><input id="t" type="password" placeholder="github_pat_…" autocomplete="off"></label>
+    </div>
+    <details><summary>¿Cómo se obtiene la llave?</summary><ol><li>GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li><li>Repository access: <b>Only select repositories</b> → el repositorio del buzón.</li><li>Permissions → Repository → <b>Contents: Read and write</b>.</li><li>Genera, copia la llave y pégala arriba. Si el teléfono se pierde, borra la llave en GitHub y el teléfono queda sin acceso.</li></ol></details>
+    <div class="btns"><button class="p" id="go">Verificar y generar enlace</button></div>
+    <div id="msg"></div>
+  </div>
+  <div class="card" id="out" hidden>
+    <h2>3. Enviar al inspector</h2>
+    <p class="hint">Envíale este enlace por WhatsApp. Al abrirlo, la app le pide crear su código de acceso. Contiene la llave: compártelo solo con él.</p>
+    <textarea id="link" readonly></textarea>
+    <div class="btns"><button class="d" id="copy">Copiar enlace</button><a class="btn w" id="wa" target="_blank" rel="noopener">Enviar por WhatsApp</a></div>
+  </div>
+</main>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i);};
+  $('lg').src='logo-white.png';
+  var m=location.hostname.match(/^([^.]+)\.github\.io$/);if(m)$('o').value=m[1];
+  var b64u=function(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
+  function msg(t,k){$('msg').innerHTML=t?'<div class="msg '+k+'">'+t+'</div>':'';}
+  $('go').onclick=async function(){
+    var d={n:$('n').value.trim(),c:$('c').value.trim(),u:$('u').value.trim(),p:($('p').value.trim()||'INS').toUpperCase().replace(/[^A-Z0-9]/g,''),o:$('o').value.trim(),r:$('r').value.trim(),t:$('t').value.trim()};
+    if(!d.n||!d.o||!d.r||!d.t){msg('Completa nombre, cuenta, repositorio y llave.','err');return;}
+    msg('Verificando la llave…','ok');
+    try{
+      var res=await fetch('https://api.github.com/repos/'+encodeURIComponent(d.o)+'/'+encodeURIComponent(d.r),{headers:{'Authorization':'Bearer '+d.t,'Accept':'application/vnd.github+json'},cache:'no-store'});
+      if(res.status===401){msg('La llave no es válida o ya venció.','err');return;}
+      if(res.status===404){msg('La llave no tiene acceso a '+d.o+'/'+d.r+'. Revisa que el repositorio esté seleccionado al crear la llave.','err');return;}
+      if(!res.ok){msg('GitHub respondió '+res.status+'.','err');return;}
+      var j=await res.json();
+      if(!j.private){msg('Atención: el repositorio '+d.r+' es público. Hazlo privado antes de usarlo como buzón.','err');return;}
+    }catch(e){msg('No se pudo verificar: '+e.message,'err');return;}
+    var code='BOOMINS1.'+b64u(JSON.stringify(d));
+    var link=new URL('./',location.href).href+'#act='+code;
+    $('link').value=link;$('out').hidden=false;
+    $('wa').href='https://wa.me/?text='+encodeURIComponent('Hola '+d.n.split(' ')[0]+', este es tu enlace para activar la App del Inspector BOOM (ábrelo en el celular): '+link);
+    msg('Llave verificada. Enlace listo para '+d.n+'.','ok');$('t').value='';
+  };
+  $('copy').onclick=function(){$('link').select();try{navigator.clipboard.writeText($('link').value);}catch(e){document.execCommand('copy');}$('copy').textContent='Copiado ✓';};
+})();
+</script>
+</body>
+</html>
