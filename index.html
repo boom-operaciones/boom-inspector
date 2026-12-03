@@ -93,6 +93,14 @@
 .rp-foot{flex-direction:column;gap:2px;padding:10px 16px}
 }
 @media print{.rp{font-size:12px}.rp-ttl h1{font-size:16px}.rp-nov{break-inside:auto}.rp-tbl tr{break-inside:avoid}}
+.rp-inv td.c,.rp-inv th.c{text-align:center}
+.rp-inv tr.bad td{background:#FDECEC}
+.rp-inv tr.warn td{background:#FFF6E0}
+.rp-inv tr.tot td{font-weight:800;border-top:2px solid #121212}
+.rp-df{font-weight:800}.rp-df.ok{color:#2E7D32}.rp-df.bad{color:#C62828}.rp-df.warn{color:#9A6700}
+.rp-invb{display:inline-block;margin:0 0 10px;padding:6px 12px;border-radius:999px;font-size:11.5px;font-weight:800}
+.rp-invb.ok{background:#E3F2E5;color:#1E6B26}.rp-invb.bad{background:#FDECEC;color:#8E1B1B}.rp-invb.warn{background:#FFF1D6;color:#8A5A00}
+.rp-invn{margin:8px 0 0;font-size:12px;line-height:1.45;color:#3A3A36}
 </style>
 <style>:root{--o:#FF7900;--o2:#D96600;--k:#121212;--bg:#EDEDEA;--ln:#E2E2DE;--tx:#1B1B1B;--mut:#6F6F6A}
 *{box-sizing:border-box}
@@ -441,6 +449,60 @@ body{background:#fff}
 .preview{display:block!important;overflow:visible;padding:0;background:#fff}
 .sheet{max-width:none;box-shadow:none}
 }
+
+/* ===== Inventario de herramientas y amarres ===== */
+.inv-hint{margin:0 0 12px;font-size:12.5px;line-height:1.45;color:var(--mut)}
+.inv{display:flex;flex-direction:column;border:1px solid var(--ln);border-radius:9px;overflow:hidden;margin-bottom:12px}
+.inv-r{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid #EFEFEC;background:#fff}
+.inv-r:last-child{border-bottom:0}
+.inv-r.bad{background:#FDF3F3}
+.inv-r.cu{grid-template-columns:1fr auto auto}
+.inv-n{font-weight:700;font-size:13.5px;color:var(--k)}
+.inv-h small{display:block;margin-top:2px;font-size:11.5px;font-weight:700}
+.inv-h small.ok{color:#2E7D32}.inv-h small.bad{color:#C62828;font-weight:800}.inv-h small.warn{color:#9A6700}
+.inv-cn{min-width:0}
+.inv-cn input.nm{width:100%;height:36px;padding:0 10px;border:1px solid #CFCFCA;border-radius:8px;font-size:13.5px;background:#fff}
+.inv-q{display:flex;align-items:center;border:1px solid #CFCFCA;border-radius:8px;overflow:hidden;background:#fff}
+.inv-q button{width:36px;height:36px;border:0;background:#F4F4F1;font-size:18px;font-weight:800;color:var(--k);cursor:pointer;touch-action:manipulation}
+.inv-q button:active{background:#E8E8E4}
+.inv-q input{width:52px;height:36px;padding:0;border:0;border-left:1px solid #CFCFCA;border-right:1px solid #CFCFCA;border-radius:0;text-align:center;font-size:15px;font-weight:800;color:var(--k);-moz-appearance:textfield;appearance:textfield}
+.inv-q input::-webkit-outer-spin-button,.inv-q input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.inv-x{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:7px;background:transparent;color:#8F8F89;cursor:pointer}
+.inv-x svg{width:17px;height:17px}
+.inv-nota{display:block;margin-top:12px}
+@media (max-width:560px){.inv-r.cu{grid-template-columns:1fr auto}.inv-r.cu .inv-cn{grid-column:1/-1}}
+/* pestaña Inventario */
+body[data-view=inv] .layout,body[data-view=inv] .actions,body[data-view=inv] .tabs{display:none!important}
+.iv{max-width:1320px;margin:0 auto;padding:22px 28px 60px}
+.iv-head h1{margin:0;font-size:20px;font-weight:900;color:var(--k)}
+.iv-head p{margin:4px 0 18px;color:#6F6F6A;font-size:13px}
+.iv-k{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.iv-k div{padding:14px 16px;border:1px solid var(--ln);border-radius:10px;background:#fff}
+.iv-k b{display:block;font-size:26px;font-weight:900;color:var(--k)}
+.iv-k span{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#55554F}
+.iv-k i{display:inline-block;width:9px;height:9px;border-radius:50%}
+.iv-tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;background:#fff}
+.iv-t{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
+.iv-t th{padding:10px 12px;background:var(--k);color:#fff;font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;text-align:left;white-space:nowrap}
+.iv-t td{padding:10px 12px;border-bottom:1px solid #EFEFEC;vertical-align:middle}
+.iv-t tr:last-child td{border-bottom:0}
+.iv-t td.r,.iv-t th.r{text-align:right}
+.iv-t small{display:block;color:#8F8F89;font-size:11.5px}
+.iv-main tbody tr{cursor:pointer}
+.iv-main tbody tr:hover td{background:#FAFAF8}
+.iv-main tr.sel td{background:#FFF6EE}
+.iv-lk{padding:0;border:0;background:none;color:var(--k);font:inherit;font-weight:700;text-decoration:underline;text-decoration-color:#CFCFCA;text-underline-offset:3px;cursor:pointer}
+.iv-no{color:#8F8F89}
+.st{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;white-space:nowrap}
+.st.bad{background:#FDECEC;color:#8E1B1B}.st.ok{background:#E3F2E5;color:#1E6B26}.st.sv{background:#E5EEFB;color:#174E9C}.st.warn{background:#FFF1D6;color:#8A5A00}.st.nos{background:#EFEFEC;color:#55554F}
+.iv-d{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-top:16px}
+.iv-c{padding:16px;border:1px solid var(--ln);border-radius:10px;background:#fff}
+.iv-c h3{margin:0 0 10px;font-size:13px;font-weight:900;letter-spacing:.5px;text-transform:uppercase}
+.iv-c .iv-t{border:1px solid var(--ln);border-radius:8px;overflow:hidden}
+.iv-p{margin:10px 0 0;font-size:13px;line-height:1.5;color:#3A3A36}
+.iv-c .iv-p:first-of-type{margin-top:0}
+.iv-empty{padding:40px 24px;border:1px dashed #CFCFCA;border-radius:12px;background:#fff;text-align:center;color:#55554F;font-size:14px;line-height:1.6}
+@media (max-width:900px){.iv{padding:16px 12px 40px}.iv-k{grid-template-columns:repeat(2,1fr)}.iv-d{grid-template-columns:1fr}}
 </style>
 <style>/* ===== App del Inspector: capa sobre la plantilla del reporte de novedades ===== */
 .scr{display:none}
@@ -639,8 +701,18 @@ body[data-scr=edit] #toast{bottom:128px}
       </div>
     </div>
 
+    <div class="card" id="invCard">
+      <div class="ch"><span class="step">3</span><h3>Inventario de herramientas y amarres</h3><span class="meta" id="invMeta"></span></div>
+      <div class="cb">
+        <p class="inv-hint" id="invHint"></p>
+        <div class="inv" id="invList"></div>
+        <button type="button" class="add" id="btnAddInv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Agregar otro elemento</button>
+        <label class="fl inv-nota"><span>Nota del inventario <em>(opcional)</em></span><input type="text" id="invNota" maxlength="300" placeholder="Ej.: 2 cadenas con eslabón desgastado"></label>
+      </div>
+    </div>
+
     <div class="card">
-      <div class="ch"><span class="step">3</span><h3>Novedades</h3><span class="meta" id="novMeta"></span></div>
+      <div class="ch"><span class="step">4</span><h3>Novedades</h3><span class="meta" id="novMeta"></span></div>
       <div class="cb">
         <div id="novList"></div>
         <button type="button" class="add" id="btnAddNov"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Agregar novedad</button>
@@ -648,7 +720,7 @@ body[data-scr=edit] #toast{bottom:128px}
     </div>
 
     <div class="card">
-      <div class="ch"><span class="step">4</span><h3>Observaciones</h3></div>
+      <div class="ch"><span class="step">5</span><h3>Observaciones</h3></div>
       <div class="cb fg">
         <label class="fl full"><span>Observaciones generales <em>(opcional)</em></span><textarea data-k="observaciones" rows="3" placeholder="Contexto adicional, restricciones de operación, próximos servicios programados…"></textarea></label>
       </div>
@@ -677,6 +749,6 @@ body[data-scr=edit] #toast{bottom:128px}
 <div id="modal"></div>
 <div id="toast"></div>
 <div id="busy"><div><span class="spin"></span><span id="busyTx">Generando…</span></div></div>
-<script src="app.js?v=975cde09"></script>
+<script src="app.js?v=112afe59"></script>
 </body>
 </html>

@@ -83,7 +83,7 @@ function blank(p){
     areaEmisora:'Área de operaciones y proyectos',areaDestino:'Área de Mantenimiento',
     estadoEquipo:'',
     equipo:{tipo:'',interno:'',placa:'',remolque:'',marca:'',conductor:'',ubicacion:'Base Malambo'},
-    novedades:[newNov()],observaciones:'',recNombre:'',recCargo:''};
+    novedades:[newNov()],observaciones:'',recNombre:'',recCargo:'',inventario:invBlank()};
 }
 function normalize(d){
   const b=blank();
@@ -95,6 +95,7 @@ function normalize(d){
     return x;
   });
   if(!o.novedades.length)o.novedades=[newNov()];
+  o.inventario=invNorm(d&&d.inventario);
   if(!o.rid||typeof o.rid!=='string')o.rid=uid()+uid();
   if(o.estado!=='Emitido')o.estado='Borrador';
   Object.keys(b).forEach(k=>{if(typeof b[k]==='string'&&typeof o[k]!=='string')o[k]=o[k]==null?'':String(o[k]);});
@@ -105,6 +106,138 @@ const reportNovs=d=>d.novedades.filter(hasContent);
 function prioridad(d){let best=null;reportNovs(d).forEach(n=>{const s=SEVK[n.severidad];if(s&&(!best||s.i<best.i))best=s;});return best;}
 const findNov=id=>state.novedades.find(n=>n.id===id);
 const ident=e=>e.placa||e.interno||e.remolque||'';
+/* ---------- Inventario de herramientas y amarres (control de salidas e ingresos) ---------- */
+const INV_FIJOS=['Cadenas','Ratches','Eslingas','Ganchos','Malacates','Tensor de cadena'];
+const invQ=v=>{const n=Math.round(+v);return isFinite(n)&&n>0?Math.min(n,9999):0;};
+const invNt=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();
+function invBlank(){return {items:INV_FIJOS.map(n=>({id:uid(),nombre:n,cant:0,fijo:true})),nota:''};}
+function invNorm(v){
+  if(!v||typeof v!=='object')return invBlank();
+  const its=Array.isArray(v.items)?v.items.filter(x=>x&&typeof x==='object'):[];
+  const fijos=new Set(INV_FIJOS.map(invNt));
+  const out=INV_FIJOS.map(n=>{const x=its.find(y=>invNt(y.nombre)===invNt(n));return {id:(x&&x.id)||uid(),nombre:n,cant:invQ(x&&x.cant),fijo:true};});
+  its.forEach(x=>{if(fijos.has(invNt(x.nombre)))return;out.push({id:x.id||uid(),nombre:String(x.nombre||'').slice(0,60),cant:invQ(x.cant),fijo:false});});
+  return {items:out,nota:String(v.nota||'').slice(0,300)};
+}
+const invItems=inv=>((inv&&inv.items)||[]).filter(x=>String(x.nombre||'').trim()&&x.cant>0);
+const invTotal=inv=>invItems(inv).reduce((a,x)=>a+x.cant,0);
+const hasInv=d=>!!(d&&d.inventario&&(invItems(d.inventario).length||String(d.inventario.nota||'').trim()));
+/* la comparación es por placa del cabezote (o N.º interno si el equipo no tiene placa de cabezote) */
+const invKey=e=>String((e&&(e.placa||e.interno))||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+function invPrevious(d,reports){
+  if(!d||d.origen!=='Ingreso a base')return null;
+  const k=invKey(d.equipo);if(!k)return null;
+  const t=String(d.fecha||'');let best=null;
+  (reports||[]).forEach(r=>{
+    if(!r||r.rid===d.rid||r.origen!=='Salida de base'||invKey(r.equipo)!==k||!hasInv(r))return;
+    if(t&&r.fecha&&String(r.fecha)>t)return;
+    if(!best||String(r.fecha)>String(best.fecha))best=r;
+  });
+  return best?{rid:best.rid,numero:best.numero||'',fecha:best.fecha||'',inv:invNorm(best.inventario)}:null;
+}
+function invCompare(cur,prev){
+  const rows=[],at=new Map();
+  invItems(prev).forEach(x=>{at.set(invNt(x.nombre),rows.length);rows.push({nombre:x.nombre,sal:x.cant,ing:0});});
+  invItems(cur).forEach(x=>{const k=invNt(x.nombre);if(at.has(k))rows[at.get(k)].ing=x.cant;else{at.set(k,rows.length);rows.push({nombre:x.nombre,sal:0,ing:x.cant});}});
+  rows.forEach(r=>{r.dif=r.ing-r.sal;});
+  return {rows,falt:rows.filter(r=>r.dif<0),sob:rows.filter(r=>r.dif>0),sal:rows.reduce((a,r)=>a+r.sal,0),ing:rows.reduce((a,r)=>a+r.ing,0)};
+}
+function invVerdict(c){
+  if(!c.falt.length&&!c.sob.length)return {cls:'ok',txt:'Ingresa completo'};
+  const p=[...c.falt.map(r=>`${r.nombre}: falta${-r.dif===1?'':'n'} ${-r.dif}`),...c.sob.map(r=>`${r.nombre}: ${r.dif} de más`)];
+  return {cls:c.falt.length?'bad':'warn',txt:(c.falt.length?'Ingresa incompleto · ':'Ingresa con diferencias · ')+p.join(' · ')};
+}
+const invDif=d=>d===0?'Completo':(d>0?'+':'')+d;
+function invHTML(d,prev){
+  if(!hasInv(d))return '';
+  const inv=d.inventario,nota=String(inv.nota||'').trim(),tt='Inventario de herramientas y amarres';
+  const notaH=nota?`<p class="rp-invn"><b>Nota:</b> ${esc(nota)}</p>`:'';
+  if(prev){
+    const c=invCompare(inv,prev.inv),v=invVerdict(c),dt=c.ing-c.sal;
+    return `<section class="rp-sec"><h2>${tt}<i>Comparado con la salida ${esc(prev.numero)} · ${esc(fmtDT(prev.fecha))}</i></h2>
+<div class="rp-invb ${v.cls}">${esc(v.txt)}</div>
+<div class="rp-tw"><table class="rp-tbl rp-inv"><thead><tr><th>Elemento</th><th class="c">Salió</th><th class="c">Ingresó</th><th class="c">Diferencia</th></tr></thead><tbody>
+${c.rows.map(r=>{const k=r.dif<0?'bad':r.dif>0?'warn':'ok';return `<tr class="${k}"><td class="b">${esc(r.nombre)}</td><td class="c">${r.sal}</td><td class="c">${r.ing}</td><td class="c"><span class="rp-df ${k}">${invDif(r.dif)}</span></td></tr>`;}).join('')}
+<tr class="tot"><td class="b">Total</td><td class="c">${c.sal}</td><td class="c">${c.ing}</td><td class="c">${dt?(dt>0?'+':'')+dt:''}</td></tr>
+</tbody></table></div>${notaH}</section>`;
+  }
+  const its=invItems(inv),n=invTotal(inv);
+  const sub=[`${n} elemento${n===1?'':'s'}`,d.origen==='Salida de base'?'con los que sale el equipo':d.origen==='Ingreso a base'?'sin salida registrada para comparar':''].filter(Boolean).join(' · ');
+  return `<section class="rp-sec"><h2>${tt}<i>${esc(sub)}</i></h2>
+${its.length?`<div class="rp-tw"><table class="rp-tbl rp-inv"><thead><tr><th>Elemento</th><th class="c">Cantidad</th></tr></thead><tbody>${its.map(x=>`<tr><td class="b">${esc(x.nombre)}</td><td class="c">${x.cant}</td></tr>`).join('')}</tbody></table></div>`:''}${notaH}</section>`;
+}
+
+/* --- formulario del inventario (lo usan el artefacto y la App del Inspector; cada uno define invReports()) --- */
+const invPrevFor=d=>{try{return invPrevious(d,invReports());}catch(_){return null;}};
+function invSal(prev,nombre){if(!prev)return null;const p=invItems(prev.inv).find(y=>invNt(y.nombre)===invNt(nombre));return p?p.cant:0;}
+function invHintHTML(x,prev){
+  const sal=invSal(prev,x.nombre);if(sal==null)return '';
+  const dif=x.cant-sal,k=dif<0?'bad':dif>0?'warn':'ok';
+  return `<small class="${k}">Salió: ${sal}${dif<0?` · falta${-dif===1?'':'n'} ${-dif}`:dif>0?` · ${dif} de más`:' ✓'}</small>`;
+}
+function invRowHTML(x,prev){
+  const sal=invSal(prev,x.nombre),bad=sal!=null&&x.cant<sal;
+  const q=`<div class="inv-q"><button type="button" data-inv="-" aria-label="Uno menos">−</button><input type="number" inputmode="numeric" min="0" max="9999" step="1" data-invq value="${x.cant||''}" placeholder="0" aria-label="Cantidad de ${esc(x.nombre||'elemento')}"><button type="button" data-inv="+" aria-label="Uno más">+</button></div>`;
+  if(x.fijo)return `<div class="inv-r${bad?' bad':''}" data-iid="${esc(x.id)}"><span class="inv-n">${esc(x.nombre)}<span class="inv-h">${invHintHTML(x,prev)}</span></span>${q}</div>`;
+  return `<div class="inv-r cu${bad?' bad':''}" data-iid="${esc(x.id)}"><span class="inv-cn"><input type="text" class="nm" data-invn value="${esc(x.nombre)}" placeholder="Nombre del elemento" maxlength="60"><span class="inv-h">${invHintHTML(x,prev)}</span></span>${q}<button type="button" class="inv-x" data-inv="x" title="Quitar elemento" aria-label="Quitar elemento">${I.trash}</button></div>`;
+}
+function invHintText(prev){
+  if(prev)return `Cantidades con las que <b>ingresa</b> el equipo. Se comparan con la salida ${esc(prev.numero)} del ${esc(fmtDT(prev.fecha))}.`;
+  if(state.origen==='Ingreso a base')return invKey(state.equipo)?'Cantidades con las que <b>ingresa</b> el equipo. No hay una salida registrada de este cabezote para comparar.':'Cantidades con las que <b>ingresa</b> el equipo. Escribe la placa del cabezote para compararlas con su última salida.';
+  if(state.origen==='Salida de base')return 'Cantidades con las que <b>sale</b> el equipo. Al ingreso se comparan contra esta salida.';
+  return 'Cantidades de herramientas y amarres que lleva el equipo.';
+}
+function renderInv(){
+  const box=$('#invList');if(!box||!state)return;
+  if(!state.inventario)state.inventario=invBlank();
+  const prev=invPrevFor(state);
+  box.innerHTML=state.inventario.items.map(x=>invRowHTML(x,prev)).join('');
+  const nt=$('#invNota');if(nt&&document.activeElement!==nt)nt.value=state.inventario.nota||'';
+  invMeta(prev);
+}
+function invMeta(prev){
+  const n=invTotal(state.inventario);
+  const m=$('#invMeta');if(m)m.textContent=n?`${n} elemento${n===1?'':'s'}`:'Sin registrar';
+  const h=$('#invHint');if(h)h.innerHTML=invHintText(prev);
+}
+function renderInvHints(){
+  if(!$('#invList')||!state||!state.inventario)return;
+  const prev=invPrevFor(state);
+  $$('#invList .inv-r').forEach(r=>{
+    const x=state.inventario.items.find(i=>i.id===r.dataset.iid);if(!x)return;
+    const sal=invSal(prev,x.nombre);r.classList.toggle('bad',sal!=null&&x.cant<sal);
+    const h=$('.inv-h',r);if(h)h.innerHTML=invHintHTML(x,prev);
+  });
+  invMeta(prev);
+}
+function bindInv(){
+  const card=$('#invCard');if(!card)return;
+  const item=el=>{const r=el.closest('.inv-r');return r&&state.inventario.items.find(i=>i.id===r.dataset.iid);};
+  card.addEventListener('click',e=>{
+    if(invReadOnly())return;
+    const b=e.target.closest('[data-inv]');
+    if(b){
+      const x=item(b);if(!x)return;
+      if(b.dataset.inv==='x'){state.inventario.items=state.inventario.items.filter(i=>i!==x);renderInv();changed();return;}
+      x.cant=invQ(x.cant+(b.dataset.inv==='+'?1:-1));
+      const inp=$('[data-invq]',b.closest('.inv-r'));if(inp)inp.value=x.cant||'';
+      renderInvHints();changed();return;
+    }
+    if(e.target.closest('#btnAddInv')){
+      const x={id:uid(),nombre:'',cant:0,fijo:false};state.inventario.items.push(x);renderInv();
+      const r=$(`#invList .inv-r[data-iid="${x.id}"] [data-invn]`);if(r)r.focus();
+    }
+  });
+  card.addEventListener('input',e=>{
+    if(invReadOnly())return;
+    const t=e.target;
+    if(t.id==='invNota'){state.inventario.nota=t.value.slice(0,300);changed();return;}
+    const x=item(t);if(!x)return;
+    if(t.hasAttribute('data-invq')){x.cant=invQ(t.value);renderInvHints();changed();}
+    else if(t.hasAttribute('data-invn')){x.nombre=t.value.slice(0,60);renderInvHints();changed();}
+  });
+  card.addEventListener('focusout',e=>{const t=e.target;if(t.hasAttribute&&t.hasAttribute('data-invq')){const x=item(t);if(x)t.value=x.cant||'';}});
+}
 
 /* ---------- imágenes ---------- */
 function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('img'));i.src=src;});}
@@ -249,6 +382,7 @@ function reportHTML(d,o){
 <div class="rp-kpi" style="--c:#FF7900"><span>Novedades</span><strong>${novs.length}</strong><em>${nf} foto${nf===1?'':'s'}</em></div>
 </div>`;
   if(ef.length)h+=`<section class="rp-sec"><h2>Identificación del equipo</h2>${gridHTML(ef)}</section>`;
+  h+=invHTML(d,o.invPrev||null);
   if(rf.length)h+=`<section class="rp-sec"><h2>Información del reporte</h2>${gridHTML(rf)}</section>`;
   if(novs.length){
     h+=`<section class="rp-sec"><h2>Resumen de novedades<i>${novs.length} novedad${novs.length===1?'':'es'} · ${nf} foto${nf===1?'':'s'}</i></h2>
@@ -294,7 +428,7 @@ function pdfSafe(s){
   }
   return o;
 }
-function buildPDF(d,L){
+function buildPDF(d,L,prev){
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true});
   doc.setProperties({title:`Reporte de novedades ${pdfSafe(d.numero)}`,subject:'Reporte de novedades de equipo',author:pdfSafe(d.elabNombre||'BOOM'),creator:'BOOM · Área de operaciones y proyectos'});
   const W=210,H=297,M=14,CW=W-2*M,BOT=H-17;
@@ -492,10 +626,61 @@ function buildPDF(d,L){
     y+=32;
   }
 
+  function inventario(){
+    if(!hasInv(d))return;
+    const inv=d.inventario,nota=String(inv.nota||'').trim();
+    let cols,rows,verdict=null,right;
+    if(prev){
+      const c=invCompare(inv,prev.inv),dt=c.ing-c.sal;verdict=invVerdict(c);
+      right=`Comparado con la salida ${prev.numero} · ${fmtDT(prev.fecha)}`;
+      cols=[{h:'ELEMENTO',w:0},{h:'SALIÓ',w:26,c:1},{h:'INGRESÓ',w:26,c:1},{h:'DIFERENCIA',w:32,c:1}];
+      rows=c.rows.map(r=>({cells:[r.nombre,String(r.sal),String(r.ing),invDif(r.dif)],st:r.dif<0?'bad':r.dif>0?'warn':'ok'}));
+      rows.push({cells:['Total',String(c.sal),String(c.ing),dt?(dt>0?'+':'')+dt:''],tot:true});
+    }else{
+      const its=invItems(inv),n=invTotal(inv);
+      right=`${n} elemento${n===1?'':'s'}`+(d.origen==='Salida de base'?' · con los que sale el equipo':d.origen==='Ingreso a base'?' · sin salida registrada para comparar':'');
+      cols=[{h:'ELEMENTO',w:0},{h:'CANTIDAD',w:32,c:1}];
+      rows=its.map(x=>({cells:[x.nombre,String(x.cant)]}));
+    }
+    cols[0].w=CW-cols.reduce((a,c)=>a+c.w,0);
+    sec('Inventario de herramientas y amarres',right,16+(verdict?9:0));
+    if(verdict){
+      const col=verdict.cls==='ok'?[30,107,38]:verdict.cls==='bad'?[142,27,27]:[138,90,0],bg=verdict.cls==='ok'?[227,242,229]:verdict.cls==='bad'?[253,236,236]:[255,241,214];
+      FT('bold',7.8);const ls=doc.splitTextToSize(T(verdict.txt),CW-8),hh=ls.length*3.6+3.6;
+      ensure(hh+2);F(bg);doc.roundedRect(M,y,CW,hh,1.5,1.5,'F');TC(col);FT('bold',7.8);doc.text(ls,M+4,y+4.7,{lineHeightFactor:1.25});y+=hh+3;
+    }
+    if(rows.length){
+      const header=()=>{F(K);doc.rect(M,y,CW,7,'F');TC(WH);FT('bold',6.2);let x=M;cols.forEach(c=>{doc.text(T(c.h),c.c?x+c.w/2:x+2.5,y+4.6,{align:c.c?'center':'left'});x+=c.w;});y+=7;};
+      ensure(14);header();
+      rows.forEach((r,i)=>{
+        const rh=6.4;if(ensure(rh))header();
+        if(r.st==='bad'){F([253,236,236]);doc.rect(M,y,CW,rh,'F');}
+        else if(r.st==='warn'){F([255,246,224]);doc.rect(M,y,CW,rh,'F');}
+        else if(i%2===1&&!r.tot){F([250,250,248]);doc.rect(M,y,CW,rh,'F');}
+        if(r.tot){D(K);doc.setLineWidth(0.4);doc.line(M,y,M+CW,y);}else{D(G2);doc.setLineWidth(0.2);doc.line(M,y+rh,M+CW,y+rh);}
+        let x=M;const by=y+4.3;
+        r.cells.forEach((v,j)=>{
+          const c=cols[j];
+          if(j===0){TC(TX);FT('bold',8);doc.text(doc.splitTextToSize(T(v),c.w-5)[0]||'',x+2.5,by);}
+          else{
+            if(prev&&j===3&&!r.tot){TC(r.st==='bad'?[198,40,40]:r.st==='warn'?[154,103,0]:[46,125,50]);FT('bold',8);}
+            else{TC(TX);FT(r.tot?'bold':'normal',8);}
+            doc.text(T(v),x+c.w/2,by,{align:'center'});
+          }
+          x+=c.w;
+        });
+        y+=rh;
+      });
+    }
+    if(nota){FT('normal',8);const nl=doc.splitTextToSize(T('Nota: '+nota),CW);ensure(nl.length*3.6+4);y+=3.2;TC(TX);FT('normal',8);doc.text(nl,M,y+2.6,{lineHeightFactor:1.3});y+=nl.length*3.6+1;}
+    y+=2;
+  }
+
   headFirst();y=42;
   kpis();
   const ef=equipoFields(d),rf=reporteFields(d);
   if(ef.length){sec('Identificación del equipo',null,14);grid(ef);}
+  inventario();
   if(rf.length){sec('Información del reporte',null,14);grid(rf);}
   if(novs.length){
     sec('Resumen de novedades',`${novs.length} novedad${novs.length===1?'':'es'} · ${nf} foto${nf===1?'':'s'}`,16);summary();
@@ -512,7 +697,6 @@ function buildPDF(d,L){
   }
   return doc;
 }
-
 
 const normTxt=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();
 function hashTxt(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36);}
@@ -567,7 +751,7 @@ function download(blob,name){
   document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},8000);
 }
-async function makePDFBlob(d){await loadScript('jspdf.umd.min.js','jspdf');return buildPDF(d,logo).output('blob');}
+async function makePDFBlob(d){await loadScript('jspdf.umd.min.js','jspdf');return buildPDF(d,logo,invPrevFor(d)).output('blob');}
 async function doPDF(d){
   busy('Generando PDF…');await sleep(40);let blob;
   try{blob=await makePDFBlob(d);}
@@ -623,7 +807,7 @@ function fillStatic(){
   $$('[data-mov]').forEach(b=>b.classList.toggle('on',b.dataset.mov===state.origen));
   $('#elabTx').textContent=[state.elabNombre,state.elabCargo].filter(Boolean).join(' · ')||'—';
   $('#edSub').textContent=`${state.numero||''} · ${movLbl(state.origen)}`;
-  refreshUnits();
+  refreshUnits();renderInv();
 }
 const novSub=n=>[n.sistema,n.componente].filter(Boolean).join(' · ')||'Sin clasificar';
 function thumbHTML(p,i,j,len){
@@ -676,7 +860,7 @@ function renderLogo(){$$('[data-logo]').forEach(el=>{el.innerHTML=logoInner(fals
 
 /* ---------- ciclo de cambios ---------- */
 let pvT=null,svT=null;
-function renderPreview(){$('#preview').innerHTML=reportHTML(state,{logo,src:urlFor});renderMeta();}
+function renderPreview(){$('#preview').innerHTML=reportHTML(state,{logo,src:urlFor,invPrev:invPrevFor(state)});renderMeta();}
 function changed(now){
   if(ro)return;
   clearTimeout(pvT);pvT=setTimeout(renderPreview,now?0:140);
@@ -709,12 +893,13 @@ function setTab(t){
 }
 function bindEditor(){
   const ed=$('#editor');
+  bindInv();
   ed.addEventListener('input',e=>{
     const t=e.target;
     if(t.dataset.k){
       let v=t.value;
       if(t.hasAttribute('data-upper')){const up=v.toUpperCase();if(up!==v){const a=t.selectionStart,b=t.selectionEnd;t.value=up;try{t.setSelectionRange(a,b);}catch(_){}}v=up;}
-      setP(state,t.dataset.k,v);if(/^equipo\./.test(t.dataset.k))refreshUnits();changed();return;
+      setP(state,t.dataset.k,v);if(/^equipo\./.test(t.dataset.k))refreshUnits();if(/^(fecha|equipo\.placa|equipo\.interno)$/.test(t.dataset.k))renderInvHints();changed();return;
     }
     const nv=t.closest('.nov');if(!nv)return;const n=findNov(nv.dataset.id);if(!n)return;
     if(t.dataset.nk){n[t.dataset.nk]=t.value;if(t.dataset.nk==='sistema'||t.dataset.nk==='componente')$('.nt',nv).textContent=novSub(n);if(!n.unidad)refreshUnits();changed();}
@@ -784,7 +969,7 @@ function bindEditor(){
 /* =====================================================================
    APP DEL INSPECTOR: acceso, reportes en el teléfono y envío a Operaciones
    ===================================================================== */
-const APPV='1.0';
+const APPV='1.1';
 const API='https://api.github.com';
 let cfg=null,token=null,idx=[],installEvt=null,ro=false,pendingAct=null,sending=new Set();
 const MOV={'Ingreso a base':'Ingreso a patio','Salida de base':'Salida de patio'};
@@ -866,7 +1051,11 @@ async function onLoginClick(e){
 /* ----- reportes guardados en el teléfono ----- */
 async function loadIdx(){idx=(await DB.get('idx'))||[];}
 async function saveIdx(){await DB.set('idx',idx);}
-function summ(d){const ns=reportNovs(d);return {rid:d.rid,numero:d.numero,eq:eqLabel(d.equipo),mov:movLbl(d.origen),nNov:ns.length,nFotos:ns.reduce((a,n)=>a+n.fotos.length,0),fecha:d.fecha};}
+function summ(d){const ns=reportNovs(d);return {rid:d.rid,numero:d.numero,eq:eqLabel(d.equipo),mov:movLbl(d.origen),nNov:ns.length,nFotos:ns.reduce((a,n)=>a+n.fotos.length,0),fecha:d.fecha,
+  origen:d.origen,placa:d.equipo.placa||'',interno:d.equipo.interno||'',inv:hasInv(d)?d.inventario:null};}
+/* el inventario se compara con las salidas registradas en este mismo teléfono (la comparación completa la hace la plataforma) */
+function invReports(){return idx.filter(x=>x.inv).map(x=>({rid:x.rid,numero:x.numero,fecha:x.fecha,origen:x.origen,equipo:{placa:x.placa,interno:x.interno},inventario:x.inv}));}
+function invReadOnly(){return ro;}
 function upsertIdx(d,st){
   let it=idx.find(x=>x.rid===d.rid);
   if(!it){it={rid:d.rid,st:st||'borrador',creado:new Date().toISOString()};idx.unshift(it);}
@@ -987,6 +1176,7 @@ function issues(){
   if(!ns.length)out.push('Al menos una novedad');
   state.novedades.forEach((n,i)=>{if(!hasContent(n))return;if(!n.descripcion.trim())out.push(`Descripción de la novedad ${i+1}`);if(!n.severidad)out.push(`Severidad de la novedad ${i+1}`);});
   if(ns.length&&!ns.some(n=>n.fotos.length))out.push('Fotos de las novedades');
+  if(!hasInv(state))out.push('Inventario de herramientas y amarres');
   return out;
 }
 
