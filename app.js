@@ -91,7 +91,7 @@ function normalize(d){
   o.equipo=Object.assign({},b.equipo,(d&&d.equipo)||{});
   o.novedades=((d&&d.novedades)||[]).map(n=>{
     const x=Object.assign(newNov(),n||{});
-    x.fotos=(x.fotos||[]).filter(f=>f&&(f.src||f.asset)).map(f=>{const o={id:f.id||uid(),w:+f.w||800,h:+f.h||600,caption:f.caption||''};if(f.src)o.src=f.src;if(f.asset)o.asset=String(f.asset);return o;});
+    x.fotos=(x.fotos||[]).filter(f=>f&&(f.src||f.asset)).map(f=>{const o={id:f.id||uid(),w:+f.w||800,h:+f.h||600,caption:f.caption||''};if(f.src)o.src=f.src;if(f.asset)o.asset=String(f.asset);if(f.orig&&Array.isArray(f.marks)&&f.marks.length){o.orig=f.orig;o.marks=f.marks;}return o;});
     return x;
   });
   if(!o.novedades.length)o.novedades=[newNov()];
@@ -734,6 +734,169 @@ function unitOf(x,n){
 }
 const unitLabel=u=>u.kind==='trailer'?`Tráiler ${u.R||u.key}`:`Tractocamión ${u.P||u.key}`;
 
+/* ---------- marcar fotos: flecha, círculo, recuadro y texto ---------- */
+const MK_I={
+  arrow:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L18 6"/><path d="M9 5h10v10"/></svg>',
+  circle:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><ellipse cx="12" cy="12" rx="9" ry="7.5"/></svg>',
+  rect:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/></svg>',
+  text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>',
+  undo:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>',
+  pen:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>'
+};
+const MK_COL=[['Rojo','#E53935'],['Amarillo','#FFD600'],['Blanco','#FFFFFF']];
+const MK_TOOLS=[['arrow','Flecha'],['circle','Círculo'],['rect','Recuadro'],['text','Texto']];
+const MK_HALO='rgba(0,0,0,.62)';
+
+/* dibuja las marcas (coordenadas 0–1) sobre un lienzo de W×H; el grosor es proporcional a la foto */
+function mkDraw(x,marks,W,H,sel){
+  const S=Math.max(W,H),lw=Math.max(2.5,S*0.0075);
+  x.lineCap='round';x.lineJoin='round';
+  marks.forEach((m,k)=>{
+    const a=m.x1*W,b=m.y1*H,c=m.x2*W,d=m.y2*H;
+    const pass=(col,w,head)=>{
+      x.strokeStyle=col;x.fillStyle=col;x.lineWidth=w;
+      if(m.t==='arrow'){
+        const ang=Math.atan2(d-b,c-a),len=Math.hypot(c-a,d-b),hl=Math.min(len*0.5,lw*5.2),sp=0.5;
+        const bx=c-Math.cos(ang)*hl*0.75,by=d-Math.sin(ang)*hl*0.75;
+        x.beginPath();x.moveTo(a,b);x.lineTo(bx,by);x.stroke();
+        x.beginPath();x.moveTo(c,d);x.lineTo(c-Math.cos(ang-sp)*hl,d-Math.sin(ang-sp)*hl);x.lineTo(c-Math.cos(ang+sp)*hl,d-Math.sin(ang+sp)*hl);x.closePath();
+        x.lineWidth=head;x.stroke();x.fill();
+      }else if(m.t==='circle'){
+        x.beginPath();x.ellipse((a+c)/2,(b+d)/2,Math.max(1,Math.abs(c-a)/2),Math.max(1,Math.abs(d-b)/2),0,0,Math.PI*2);x.stroke();
+      }else if(m.t==='rect'){
+        const l=Math.min(a,c),t=Math.min(b,d),rw=Math.abs(c-a),rh=Math.abs(d-b),r=Math.min(lw*1.6,rw/2,rh/2);
+        x.beginPath();x.roundRect?x.roundRect(l,t,rw,rh,r):x.rect(l,t,rw,rh);x.stroke();
+      }
+    };
+    if(m.t==='text'){
+      const fs=Math.round(S*0.045);x.font=`800 ${fs}px "Segoe UI",Roboto,Arial,sans-serif`;x.textBaseline='middle';x.textAlign='center';
+      x.lineWidth=fs*0.24;x.strokeStyle=MK_HALO;x.strokeText(m.tx,a,b);x.fillStyle=m.c;x.fillText(m.tx,a,b);
+    }else{pass(MK_HALO,lw*1.9,lw*1.9);pass(m.c,lw,lw*0.6);}
+    if(k===sel){const r=mkBox(x,m,W,H),p=lw*1.6;x.save();x.setLineDash([lw*1.4,lw*1.1]);x.lineWidth=Math.max(1.5,lw*0.45);
+      x.strokeStyle='#000';x.strokeRect(r.l-p,r.t-p,r.w+2*p,r.h+2*p);x.lineDashOffset=lw*1.25;x.strokeStyle='#fff';x.strokeRect(r.l-p,r.t-p,r.w+2*p,r.h+2*p);x.restore();}
+  });
+}
+function mkBox(x,m,W,H){
+  if(m.t==='text'){const fs=Math.round(Math.max(W,H)*0.045);x.font=`800 ${fs}px "Segoe UI",Roboto,Arial,sans-serif`;const w=x.measureText(m.tx).width;return {l:m.x1*W-w/2,t:m.y1*H-fs*0.6,w,h:fs*1.2};}
+  const a=m.x1*W,b=m.y1*H,c=m.x2*W,d=m.y2*H;return {l:Math.min(a,c),t:Math.min(b,d),w:Math.abs(c-a),h:Math.abs(d-b)};
+}
+
+const MK={};
+function mkUI(){
+  if($('#mk'))return;
+  const el=document.createElement('div');el.id='mk';el.className='mk';el.hidden=true;
+  el.innerHTML=`<div class="mk-top"><button type="button" class="mk-tx" data-mk="cancel">Cancelar</button><b id="mkTtl">Marcar foto</b><button type="button" class="mk-ok" data-mk="ok">Listo</button></div>
+<div class="mk-stage" id="mkStage"><canvas id="mkCv"></canvas><p class="mk-hint" id="mkHint"></p></div>
+<div class="mk-bar">
+<div class="mk-tools">${MK_TOOLS.map(([k,l])=>`<button type="button" data-tool="${k}">${MK_I[k]}<span>${l}</span></button>`).join('')}</div>
+<div class="mk-row"><div class="mk-cols">${MK_COL.map(([l,c])=>`<button type="button" data-col="${c}" style="--c:${c}" aria-label="${l}" title="${l}"></button>`).join('')}</div>
+<button type="button" class="mk-sm" data-mk="undo">${MK_I.undo}<span>Deshacer</span></button><button type="button" class="mk-sm" data-mk="del">${I.trash}<span id="mkDelTx">Borrar todo</span></button></div>
+<div class="mk-txt" id="mkTxt" hidden><input type="text" id="mkTxtIn" maxlength="30" placeholder="Texto corto, ej. Fisura" enterkeyhint="done"><button type="button" class="mk-ok" data-mk="txtok">Poner</button></div>
+</div>`;
+  document.body.appendChild(el);
+  const cv=$('#mkCv');
+  el.addEventListener('click',e=>{
+    const t=e.target.closest('[data-tool]');if(t){MK.tool=t.dataset.tool;MK.sel=-1;mkTxtHide();mkSync();return;}
+    const c=e.target.closest('[data-col]');if(c){MK.col=c.dataset.col;if(MK.sel>=0){mkSnap();MK.marks[MK.sel].c=MK.col;}mkSync();return;}
+    const b=e.target.closest('[data-mk]');if(!b)return;const a=b.dataset.mk;
+    if(a==='undo'){if(MK.hist.length){MK.marks=MK.hist.pop();MK.sel=-1;mkSync();}}
+    else if(a==='del'){if(!MK.marks.length)return;mkSnap();if(MK.sel>=0)MK.marks.splice(MK.sel,1);else MK.marks=[];MK.sel=-1;mkSync();}
+    else if(a==='txtok')mkTxtPut();
+    else if(a==='ok')mkSave();
+    else if(a==='cancel')mkCancel();
+  });
+  $('#mkTxtIn').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();mkTxtPut();}});
+  cv.addEventListener('pointerdown',mkDown);cv.addEventListener('pointermove',mkMove);
+  cv.addEventListener('pointerup',mkUp);cv.addEventListener('pointercancel',mkUp);
+  window.addEventListener('resize',()=>{if(!el.hidden)mkFit();});
+}
+async function mkOpen(p,label){
+  mkUI();
+  Object.assign(MK,{p,marks:JSON.parse(JSON.stringify(p.marks||[])),hist:[],sel:-1,tool:MK.tool||'arrow',col:MK.col||MK_COL[0][1],drag:null,pend:null});
+  MK.start=JSON.stringify(MK.marks);
+  $('#mkTtl').textContent='Marcar foto '+label;
+  MK.img=await loadImg(p.orig||p.src);
+  $('#mk').hidden=false;document.body.classList.add('mk-on');mkTxtHide();mkFit();mkSync();
+}
+function mkFit(){
+  const st=$('#mkStage'),cv=$('#mkCv'),im=MK.img,dpr=Math.min(2.5,window.devicePixelRatio||1);
+  const aw=st.clientWidth-16,ah=st.clientHeight-16,s=Math.min(aw/im.naturalWidth,ah/im.naturalHeight);
+  const w=Math.round(im.naturalWidth*s),h=Math.round(im.naturalHeight*s);
+  cv.style.width=w+'px';cv.style.height=h+'px';cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);mkPaint();
+}
+function mkPaint(){const cv=$('#mkCv'),x=cv.getContext('2d');x.clearRect(0,0,cv.width,cv.height);x.drawImage(MK.img,0,0,cv.width,cv.height);mkDraw(x,MK.marks,cv.width,cv.height,MK.sel);}
+function mkSync(){
+  $$('#mk [data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===MK.tool));
+  const col=MK.sel>=0?MK.marks[MK.sel].c:MK.col;$$('#mk [data-col]').forEach(b=>b.classList.toggle('on',b.dataset.col===col));
+  $('#mk [data-mk=undo]').disabled=!MK.hist.length;$('#mk [data-mk=del]').disabled=!MK.marks.length;
+  $('#mkDelTx').textContent=MK.sel>=0?'Borrar marca':'Borrar todo';
+  $('#mkHint').textContent=MK.sel>=0?'Arrastra la marca para moverla · elige otro color para cambiarla':(MK.tool==='text'?'Toca la foto donde va el texto':'Arrastra el dedo sobre la foto para marcar el detalle');
+  $('#mkHint').classList.toggle('dim',MK.marks.length>0&&MK.sel<0);
+  mkPaint();
+}
+const mkSnap=()=>{MK.hist.push(JSON.parse(JSON.stringify(MK.marks)));if(MK.hist.length>40)MK.hist.shift();};
+function mkPos(e){const r=$('#mkCv').getBoundingClientRect();return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)),r};}
+function mkHit(q){
+  const cv=$('#mkCv'),x=cv.getContext('2d'),W=cv.width,H=cv.height,tol=Math.max(W,H)*0.035,px=q.x*W,py=q.y*H;
+  for(let k=MK.marks.length-1;k>=0;k--){
+    const m=MK.marks[k];
+    if(m.t==='arrow'){const a=m.x1*W,b=m.y1*H,c=m.x2*W,d=m.y2*H,L2=(c-a)**2+(d-b)**2||1,u=Math.max(0,Math.min(1,((px-a)*(c-a)+(py-b)*(d-b))/L2));
+      if(Math.hypot(px-(a+u*(c-a)),py-(b+u*(d-b)))<=tol)return k;continue;}
+    const r=mkBox(x,m,W,H);if(px>=r.l-tol&&px<=r.l+r.w+tol&&py>=r.t-tol&&py<=r.t+r.h+tol)return k;
+  }
+  return -1;
+}
+function mkDown(e){
+  const q=mkPos(e);$('#mkCv').setPointerCapture(e.pointerId);mkTxtHide();
+  const k=mkHit(q);
+  if(k>=0){mkSnap();MK.sel=k;MK.drag={mode:'move',q,o:Object.assign({},MK.marks[k]),moved:false};mkSync();return;}
+  MK.sel=-1;
+  if(MK.tool==='text'){MK.pend=q;$('#mkTxt').hidden=false;$('#mkTxtIn').value='';setTimeout(()=>$('#mkTxtIn').focus(),30);mkSync();return;}
+  mkSnap();MK.marks.push({t:MK.tool,c:MK.col,x1:q.x,y1:q.y,x2:q.x,y2:q.y});MK.drag={mode:'draw',q};mkSync();
+}
+function mkMove(e){
+  const g=MK.drag;if(!g)return;const q=mkPos(e);
+  if(g.mode==='draw'){const m=MK.marks[MK.marks.length-1];m.x2=q.x;m.y2=q.y;}
+  else{const m=MK.marks[MK.sel],o=g.o,dx=q.x-g.q.x,dy=q.y-g.q.y;g.moved=true;m.x1=o.x1+dx;m.y1=o.y1+dy;if('x2' in o){m.x2=o.x2+dx;m.y2=o.y2+dy;}}
+  mkPaint();
+}
+function mkUp(e){
+  const g=MK.drag;if(!g)return;MK.drag=null;
+  if(g.mode==='draw'){const m=MK.marks[MK.marks.length-1],r=mkPos(e).r;
+    if(Math.hypot((m.x2-m.x1)*r.width,(m.y2-m.y1)*r.height)<14){MK.marks.pop();MK.hist.pop();}}
+  else if(!g.moved)MK.hist.pop();
+  mkSync();
+}
+function mkTxtHide(){const t=$('#mkTxt');if(t)t.hidden=true;MK.pend=null;}
+function mkTxtPut(){
+  const v=$('#mkTxtIn').value.trim();if(v&&MK.pend){mkSnap();MK.marks.push({t:'text',c:MK.col,tx:v,x1:MK.pend.x,y1:MK.pend.y});}
+  $('#mkTxtIn').blur();mkTxtHide();mkSync();
+}
+function mkClose(){$('#mk').hidden=true;document.body.classList.remove('mk-on');MK.img=null;}
+async function mkCancel(){
+  if(JSON.stringify(MK.marks)!==MK.start){
+    const ok=await modal({title:'Descartar cambios',html:'<p>Las marcas que hiciste en esta foto no se guardarán.</p>',buttons:[{t:'Seguir marcando',v:false},{t:'Descartar',v:true,cls:'primary'}]});
+    if(!ok)return;
+  }
+  mkClose();
+}
+async function mkSave(){
+  const p=MK.p;
+  if(JSON.stringify(MK.marks)===MK.start){mkClose();return;}
+  busy('Guardando foto…');
+  try{
+    if(!MK.marks.length){if(p.orig){p.src=p.orig;delete p.orig;delete p.marks;}}
+    else{
+      const im=MK.img,c=document.createElement('canvas');c.width=p.w;c.height=p.h;const x=c.getContext('2d');
+      x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality='high';x.drawImage(im,0,0,c.width,c.height);
+      mkDraw(x,MK.marks,c.width,c.height,-1);
+      if(!p.orig)p.orig=p.src;
+      p.src=c.toDataURL('image/jpeg',0.85);p.marks=JSON.parse(JSON.stringify(MK.marks));c.width=c.height=1;
+    }
+    dropUrl(p.id);mkClose();renderNovs();changed();
+  }finally{busy(false);}
+}
+
 /* ---------- exportación ---------- */
 const VIEWER_CSS=`body{margin:0;background:#E7E7E4}
 .rv-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;background:#121212;color:#fff;border-bottom:3px solid #FF7900;font:600 13px/1.3 "Segoe UI",Roboto,Arial,sans-serif}
@@ -811,7 +974,7 @@ function fillStatic(){
 }
 const novSub=n=>[n.sistema,n.componente].filter(Boolean).join(' · ')||'Sin clasificar';
 function thumbHTML(p,i,j,len){
-  return `<div class="thumb" data-pid="${esc(p.id)}"><img src="${urlFor(p)}" alt=""><span class="no">${i+1}.${j+1}</span><div class="tb"><button type="button" data-act="pl" title="Mover antes" ${j===0?'disabled':''}>&#8249;</button><button type="button" data-act="pr" title="Mover después" ${j===len-1?'disabled':''}>&#8250;</button><button type="button" class="x" data-act="pdel" title="Quitar foto">&times;</button></div><input type="text" data-pk="caption" value="${esc(p.caption)}" placeholder="Descripción de la foto"></div>`;
+  return `<div class="thumb" data-pid="${esc(p.id)}"><img src="${urlFor(p)}" alt="" data-act="pmk"><span class="no">${i+1}.${j+1}</span><button type="button" class="mk-open${p.marks&&p.marks.length?' ed':''}" data-act="pmk">${MK_I.pen}${p.marks&&p.marks.length?'Editar marcas':'Marcar'}</button><div class="tb"><button type="button" data-act="pl" title="Mover antes" ${j===0?'disabled':''}>&#8249;</button><button type="button" data-act="pr" title="Mover después" ${j===len-1?'disabled':''}>&#8250;</button><button type="button" class="x" data-act="pdel" title="Quitar foto">&times;</button></div><input type="text" data-pk="caption" value="${esc(p.caption)}" placeholder="Descripción de la foto"></div>`;
 }
 function novHTML(n,i,total){
   const s=SEVK[n.severidad];
@@ -933,6 +1096,7 @@ function bindEditor(){
     }
     const th=b.closest('.thumb');if(!th)return;
     const F=n.fotos,j=F.findIndex(p=>p.id===th.dataset.pid);if(j<0)return;
+    if(act==='pmk'){mkOpen(F[j],`${i+1}.${j+1}`);return;}
     if(act==='pl'&&j>0)[F[j-1],F[j]]=[F[j],F[j-1]];
     else if(act==='pr'&&j<F.length-1)[F[j+1],F[j]]=[F[j],F[j+1]];
     else if(act==='pdel'){dropUrl(F[j].id);F.splice(j,1);}
@@ -969,7 +1133,7 @@ function bindEditor(){
 /* =====================================================================
    APP DEL INSPECTOR: acceso, reportes en el teléfono y envío a Operaciones
    ===================================================================== */
-const APPV='1.1';
+const APPV='1.2';
 const API='https://api.github.com';
 let cfg=null,token=null,idx=[],installEvt=null,ro=false,pendingAct=null,sending=new Set();
 const MOV={'Ingreso a base':'Ingreso a patio','Salida de base':'Salida de patio'};
