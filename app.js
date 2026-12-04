@@ -810,9 +810,9 @@ function mkUI(){
   cv.addEventListener('pointerup',mkUp);cv.addEventListener('pointercancel',mkUp);
   window.addEventListener('resize',()=>{if(!el.hidden)mkFit();});
 }
-async function mkOpen(p,label){
+async function mkOpen(p,label,onDone){
   mkUI();
-  Object.assign(MK,{p,marks:JSON.parse(JSON.stringify(p.marks||[])),hist:[],sel:-1,tool:MK.tool||'arrow',col:MK.col||MK_COL[0][1],drag:null,pend:null});
+  Object.assign(MK,{onDone:onDone||null,p,marks:JSON.parse(JSON.stringify(p.marks||[])),hist:[],sel:-1,tool:MK.tool||'arrow',col:MK.col||MK_COL[0][1],drag:null,pend:null});
   MK.start=JSON.stringify(MK.marks);
   $('#mkTtl').textContent='Marcar foto '+label;
   MK.img=await loadImg(p.orig||p.src);
@@ -893,9 +893,169 @@ async function mkSave(){
       if(!p.orig)p.orig=p.src;
       p.src=c.toDataURL('image/jpeg',0.85);p.marks=JSON.parse(JSON.stringify(MK.marks));c.width=c.height=1;
     }
-    dropUrl(p.id);mkClose();renderNovs();changed();
+    dropUrl(p.id);const cb=MK.onDone;mkClose();if(cb)cb();else{renderNovs();changed();}
   }finally{busy(false);}
 }
+
+/* ---------- Recibir reparación: orden que envía Operaciones por enlace ---------- */
+let recs=[],recCur=null,pendingRec=null;
+const RV={ok:{t:'Corregida',c:'#2E7D32',i:'✓'},obs:{t:'Con observación',c:'#B7791F',i:'!'},no:{t:'No corregida',c:'#C62828',i:'✕'}};
+const RSTC={pend:'#7B4BB3',cola:'#E0A100',env:'#4CAF50'};
+const RCHIP={pend:'<span class="chip rv">Por revisar</span>',cola:'<span class="chip q">Por enviar</span>',env:'<span class="chip ok">Enviada ✓</span>'};
+function b64uBytes(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+async function inflateRaw(u){
+  if(typeof DecompressionStream==='undefined')throw new Error('Este navegador no puede abrir la orden. Actualízalo e inténtalo de nuevo.');
+  const s=new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+async function parseRec(code){
+  const m=String(code||'').match(/BOOMREC1\.([A-Za-z0-9_-]+)/);if(!m)throw new Error('La orden de recepción no es válida.');
+  let o;try{o=JSON.parse(new TextDecoder().decode(await inflateRaw(b64uBytes(m[1]))));}catch(_){throw new Error('La orden de recepción está incompleta. Pide que te la envíen de nuevo.');}
+  if(!o||!o.o||!Array.isArray(o.it)||!o.it.length)throw new Error('La orden de recepción está vacía.');
+  return o;
+}
+async function loadRecs(){const L=(await DB.get('recs'))||[];if(recCur){const i=L.findIndex(r=>r.o===recCur.o);if(i>=0)L[i]=recCur;}recs=L;}
+async function saveRecs(){await DB.set('recs',recs);}
+async function addRec(o){
+  await loadRecs();
+  const ex=recs.find(r=>r.o===o.o);
+  if(ex){if(ex.st!=='pend')toast('Esa orden ya la enviaste a Operaciones.','warn');return ex;}
+  const r={o:String(o.o),e:String(o.e||''),k:String(o.k||''),d:o.d||'',por:String(o.p||''),it:o.it.map(i=>({k:String(i.k),t:String(i.t||''),s:i.s||'',c:i.c||'',v:i.v||'',r:i.r||'',m:i.m||'',u:i.u||''})),resp:{},st:'pend',recibida:new Date().toISOString()};
+  recs.unshift(r);await saveRecs();return r;
+}
+function renderRecList(){
+  const L=recs.filter(r=>r.st==='pend').concat(recs.filter(r=>r.st!=='pend').slice(0,4));
+  $('#recCnt').textContent=String(recs.filter(r=>r.st==='pend').length);
+  $('#recList').innerHTML=L.length?L.map(r=>{
+    const n=r.it.length,dn=r.it.filter(i=>r.resp[i.k]&&r.resp[i.k].v).length;
+    return `<div class="i-it" style="--c:${RSTC[r.st]}" data-rec="${esc(r.o)}" role="button" tabindex="0"><i></i><div><b>Recibir reparación · ${esc(r.e)}</b><p>${n} ítem${n===1?'':'s'} de Mantenimiento${r.st==='pend'&&dn?` · ${dn} revisado${dn===1?'':'s'}`:''}</p><small>${esc(r.por?'Enviada por '+r.por+' · ':'')}${esc(when(r.d||r.recibida))}</small>${r.st==='cola'&&r.err?`<small class="i-errs">${esc(r.err)}</small>`:''}</div><div class="r">${RCHIP[r.st]||''}</div></div>`;
+  }).join(''):'<div class="i-empty sm">Cuando Operaciones te envíe una orden para recibir reparaciones, ábrela desde WhatsApp y aparecerá aquí.</div>';
+}
+async function openRec(o){
+  await loadRecs();recCur=recs.find(r=>r.o===o);if(!recCur)return;
+  renderRec();show('rec');
+}
+function recItemHTML(it,ix,r,ro){
+  const a=r.resp[it.k]||{},sev=SEVK[it.v];
+  const fotos=a.fotos||[];
+  return `<div class="rec-it${a.v?' v-'+a.v:''}" data-k="${esc(it.k)}" style="--vc:${a.v?RV[a.v].c:'#D5D5D0'}">
+<div class="rec-h"><span class="rec-n">${ix+1}</span><div class="rec-ht"><b>${esc([it.s,it.c].filter(Boolean).join(' · ')||'Novedad')}</b><small>${esc([it.u,it.r?'Reporte '+it.r:''].filter(Boolean).join(' · '))}</small></div>${sev?`<span class="rec-sev" style="--c:${sev.c}">${esc(it.v)}</span>`:''}</div>
+<p class="rec-tx">${esc(it.t)}</p>
+${it.m?`<div class="rec-mt"><b>Mantenimiento reporta:</b> ${esc(it.m)}</div>`:''}
+<div class="rec-v">${Object.entries(RV).map(([k,x])=>`<button type="button" data-rv="${k}" style="--c:${x.c}" class="${a.v===k?'on':''}"${ro?' disabled':''}><i>${x.i}</i>${x.t}</button>`).join('')}</div>
+${a.v?`<label class="rec-nt"><span>${a.v==='ok'?'Comentario <em>(opcional)</em>':'Qué encontraste'}</span><textarea data-rn rows="2" maxlength="600"${ro?' readonly':''} placeholder="${a.v==='ok'?'Ej.: probado en patio, quedó bien':a.v==='obs'?'Ej.: quedó, pero el pasador tiene juego':'Ej.: el seguro sigue faltando'}">${esc(a.nota||'')}</textarea></label>
+<div class="rec-ph">${fotos.map((p,j)=>`<div class="rec-th"><img src="${urlFor(p)}" alt="" data-rpm="${j}">${p.marks&&p.marks.length?'<span class="rec-mk">Marcada</span>':''}${ro?'':`<button type="button" data-rpd="${j}" aria-label="Quitar foto">✕</button>`}</div>`).join('')}${ro?'':`<label class="rec-add"><input type="file" accept="image/*" capture="environment" data-rf hidden>${I.cam}<span>Foto</span></label><label class="rec-add"><input type="file" accept="image/*,.heic,.heif" multiple data-rf hidden>${GAL}<span>Galería</span></label>`}</div>`:''}
+</div>`;
+}
+function renderRec(){
+  const r=recCur;if(!r)return;const ro=r.st!=='pend';
+  $('#recSub').textContent=[r.e,r.k].filter(Boolean).join(' · ');
+  const dn=r.it.filter(i=>r.resp[i.k]&&r.resp[i.k].v).length;
+  $('#recBody').innerHTML=`<div class="rec-top"><small>Orden de recepción${r.por?' · '+esc(r.por):''}${r.d?' · '+esc(when(r.d)):''}</small><h2>${esc(r.e)}</h2>
+<p>${ro?'Ya enviaste esta recepción a Operaciones.':'Verifica en el equipo cada reparación que Mantenimiento reporta como hecha. Lo que envíes llega a Operaciones como <b>borrador</b>: Operaciones lo revisa y aprueba el recibido.'}</p></div>
+${r.it.map((it,ix)=>recItemHTML(it,ix,r,ro)).join('')}`;
+  $('#recProg').innerHTML=`<b>${dn} de ${r.it.length}</b> revisado${r.it.length===1?'':'s'}`;
+  $('#recSend').hidden=ro;$('#recSend').disabled=!dn;
+}
+function recSave(){if(!recCur)return;recCur.mod=new Date().toISOString();const i=recs.findIndex(r=>r.o===recCur.o);if(i>=0)recs[i]=recCur;else recs.unshift(recCur);saveRecs();}
+async function recAddFiles(k,files){
+  const a=recCur.resp[k];if(!a)return;a.fotos=a.fotos||[];
+  const list=Array.from(files||[]);
+  for(let j=0;j<list.length;j++){
+    busy(list.length>1?`Procesando foto ${j+1} de ${list.length}…`:'Procesando foto…');
+    try{a.fotos.push(await processImage(list[j],''));}catch(err){toast('No se pudo cargar la foto: '+errMsg(err),'warn');}
+  }
+  busy(false);recSave();renderRec();
+}
+function bindRec(){
+  $('#recBack').addEventListener('click',()=>{recCur=null;enterHome();});
+  const body=$('#recBody');
+  body.addEventListener('click',e=>{
+    if(!recCur||recCur.st!=='pend')return;
+    const card=e.target.closest('.rec-it');if(!card)return;const k=card.dataset.k;
+    const v=e.target.closest('[data-rv]');
+    if(v){const a=recCur.resp[k]||(recCur.resp[k]={});a.v=a.v===v.dataset.rv?'':v.dataset.rv;if(!a.v&&!(a.fotos||[]).length&&!a.nota)delete recCur.resp[k];recSave();renderRec();
+      const nt=$(`.rec-it[data-k="${CSS.escape(k)}"] textarea`);if(nt&&a.v&&a.v!=='ok')nt.focus();return;}
+    const pm=e.target.closest('[data-rpm]');
+    if(pm){const a=recCur.resp[k],p=a.fotos[+pm.dataset.rpm],ix=recCur.it.findIndex(i=>i.k===k);mkOpen(p,`${ix+1}.${+pm.dataset.rpm+1}`,()=>{recSave();renderRec();});return;}
+    const pd=e.target.closest('[data-rpd]');
+    if(pd){const a=recCur.resp[k];const p=a.fotos.splice(+pd.dataset.rpd,1)[0];if(p)dropUrl(p.id);recSave();renderRec();return;}
+  });
+  body.addEventListener('input',e=>{const t=e.target;if(!t.matches('[data-rn]')||!recCur)return;const a=recCur.resp[t.closest('.rec-it').dataset.k];if(a){a.nota=t.value;recSave();}});
+  body.addEventListener('change',e=>{const t=e.target;if(!t.matches('[data-rf]')||!recCur)return;const fs=Array.from(t.files||[]);t.value='';recAddFiles(t.closest('.rec-it').dataset.k,fs);});
+  $('#recSend').addEventListener('click',recSend);
+}
+async function recSend(){
+  const r=recCur;if(!r)return;
+  const falta=r.it.filter(i=>!(r.resp[i.k]&&r.resp[i.k].v));
+  const sinNota=r.it.filter(i=>{const a=r.resp[i.k];return a&&(a.v==='obs'||a.v==='no')&&!String(a.nota||'').trim();});
+  if(sinNota.length){modal({title:'Falta explicar',html:`<p>Escribe qué encontraste en ${sinNota.length===1?'el ítem':'los ítems'} ${sinNota.map(i=>r.it.indexOf(i)+1).join(', ')} (marcado${sinNota.length===1?'':'s'} con observación o no corregido${sinNota.length===1?'':'s'}).</p>`,buttons:[{t:'Entendido',v:true,cls:'primary'}]});return;}
+  const c={ok:0,obs:0,no:0};r.it.forEach(i=>{const a=r.resp[i.k];if(a&&a.v)c[a.v]++;});
+  const ok=await modal({title:'Enviar recepción a Operaciones',html:`<p><b>${esc(r.e)}</b>: ${c.ok} corregido${c.ok===1?'':'s'}, ${c.obs} con observación, ${c.no} no corregido${c.no===1?'':'s'}.${falta.length?` <b>${falta.length} sin revisar</b> no se envían.`:''}</p><p style="margin-top:8px">Llega como borrador: Operaciones aprueba el recibido.</p>`,buttons:[{t:'Seguir revisando',v:false},{t:'Enviar',v:true,cls:'primary'}]});
+  if(!ok)return;
+  await recQueue(r);
+}
+async function recQueue(r){
+  r.st='cola';r.enviadaLocal=new Date().toISOString();if(!r.rid)r.rid=uid()+uid();await saveRecs();
+  busy('Enviando recepción…');
+  const res=await pushRec(r.o,m=>busy(m));
+  busy(false);recCur=null;await enterHome();
+  if(res.ok)modal({title:'Recepción enviada',html:`<p>La recepción de <b>${esc(r.e)}</b> llegó cifrada al buzón de Operaciones. Operaciones la verá como <b>borrador</b> en la siguiente hora (de 6 a. m. a 8 p. m.) y aprobará el recibido.</p>`,buttons:[{t:'Entendido',v:true,cls:'primary'}]});
+  else modal({title:'Guardada, por enviar',html:`<p>La recepción quedó guardada en el teléfono y se enviará sola cuando haya conexión.</p>${res.err?`<div class="i-err">${esc(res.err)}</div>`:''}`,buttons:[{t:'Entendido',v:true,cls:'primary'}]});
+}
+function recPayload(r){
+  return {v:2,app:'boom-inspector',appv:APPV,tipo:'recepcion',rid:r.rid,orden:r.o,eq:r.e,enviado:r.enviadaLocal||new Date().toISOString(),
+    inspector:{nombre:cfg.n,cargo:cfg.c,usuario:cfg.u},
+    items:r.it.filter(i=>r.resp[i.k]&&r.resp[i.k].v).map(i=>{const a=r.resp[i.k];return {k:i.k,t:i.t,v:a.v,nota:String(a.nota||'').trim(),fotos:(a.fotos||[]).map(f=>({id:f.id,w:f.w,h:f.h,file:`${f.id}.bin`}))};})};
+}
+async function pushRec(o,progress){
+  const sk='rec:'+o;
+  if(sending.has(sk))return {ok:false,err:'Envío en curso'};
+  if(!token)return {ok:false,err:'App bloqueada'};
+  sending.add(sk);
+  try{
+    await loadRecs();const r=recs.find(x=>x.o===o);if(!r)throw new Error('recepción no encontrada');
+    if(!navigator.onLine)throw Object.assign(new Error('sin señal'),{status:0});
+    if(!r.rid)r.rid=uid()+uid();
+    r._up=r._up||{};
+    const {key,epk}=await repKey(r);await saveRecs();
+    if(!r._up._llave){
+      progress&&progress('Preparando envío cifrado…');
+      await putFile(`entrantes/${r.rid}/llave.json`,utf8b64(JSON.stringify({v:1,alg:'ECDH-ES P-256 + HKDF-SHA256 + AES-256-GCM',epk})),'Envío',false);
+      r._up._llave=1;await saveRecs();
+    }
+    const fotos=r.it.flatMap(i=>{const a=r.resp[i.k];return a&&a.v?(a.fotos||[]):[];});
+    for(let k=0;k<fotos.length;k++){
+      const f=fotos[k];if(r._up[f.id])continue;
+      progress&&progress(`Subiendo foto ${k+1} de ${fotos.length}…`);
+      await putFile(`entrantes/${r.rid}/${f.id}.bin`,await encB64(key,fromB64(f.src.slice(f.src.indexOf(',')+1))),'Envío',false);
+      r._up[f.id]=1;await saveRecs();
+    }
+    progress&&progress('Enviando recepción…');
+    await putFile(`entrantes/${r.rid}/reporte.bin`,await encB64(key,te.encode(JSON.stringify(recPayload(r)))),'Envío',true);
+    r.st='env';r.subido=new Date().toISOString();delete r.err;await saveRecs();
+    return {ok:true};
+  }catch(e){
+    console.warn('envío recepción:',e);const r=recs.find(x=>x.o===o);if(r){r.err=friendly(e);await saveRecs();}
+    return {ok:false,err:friendly(e)};
+  }finally{sending.delete(sk);}
+}
+async function recPaste(){
+  let txt='';
+  try{if(navigator.clipboard&&navigator.clipboard.readText)txt=await navigator.clipboard.readText();}catch(_){}
+  if(!/BOOMREC1\./.test(txt)){
+    const ok=await modal({title:'Pegar orden de recepción',html:'<p>Pega aquí la orden que te enviaron por WhatsApp.</p><textarea id="recCode" rows="3" style="width:100%;margin-top:8px" placeholder="BOOMREC1.…"></textarea>',buttons:[{t:'Cancelar',v:false},{t:'Abrir orden',v:true,cls:'primary'}],keep:true});
+    txt=ok?(window.__recCodeVal||''):'';
+  }
+  if(!txt)return;
+  try{const o=await parseRec(txt);const r=await addRec(o);openRec(r.o);}catch(e){toast(e.message,'warn');}
+}
+document.addEventListener('input',e=>{if(e.target&&e.target.id==='recCode')window.__recCodeVal=e.target.value;});
+window.addEventListener('hashchange',async()=>{
+  const h=location.hash||'';if(!/[#&]rec=/.test(h))return;
+  try{history.replaceState(null,'',location.pathname+location.search);}catch(_){}
+  try{const o=await parseRec(decodeURIComponent(h));if(token&&cfg){const r=await addRec(o);openRec(r.o);}else pendingRec=o;}catch(e){toast(e.message,'warn');}
+});
 
 /* ---------- exportación ---------- */
 const VIEWER_CSS=`body{margin:0;background:#E7E7E4}
@@ -1133,7 +1293,7 @@ function bindEditor(){
 /* =====================================================================
    APP DEL INSPECTOR: acceso, reportes en el teléfono y envío a Operaciones
    ===================================================================== */
-const APPV='1.2';
+const APPV='1.3';
 const API='https://api.github.com';
 let cfg=null,token=null,idx=[],installEvt=null,ro=false,pendingAct=null,sending=new Set();
 const MOV={'Ingreso a base':'Ingreso a patio','Salida de base':'Salida de patio'};
@@ -1266,7 +1426,7 @@ function renderHome(){
   $('#repCnt').textContent=L.length;
   $('#repList').innerHTML=L.length?L.map(x=>`<div class="i-it" style="--c:${STC[x.st]||'#8F8F89'}" data-rid="${esc(x.rid)}" role="button" tabindex="0"><i></i><div><b>${esc(x.numero)} · ${esc(x.eq)}</b><p>${esc(x.mov)} · ${x.nNov} novedad${x.nNov===1?'':'es'} · ${x.nFotos} foto${x.nFotos===1?'':'s'}</p><small>${esc(when(x.fecha))}</small></div><div class="r">${CHIP[x.st]||''}${x.st==='borrador'?`<button type="button" class="del" data-delrid="${esc(x.rid)}" aria-label="Eliminar borrador">${I.trash}</button>`:''}</div></div>`).join('')
     :'<div class="i-empty">Aún no has hecho reportes. Toca <b>Ingreso a patio</b> o <b>Salida de patio</b> para empezar.</div>';
-  renderInstall();
+  renderRecList();renderInstall();
   $('#verInfo').textContent=`App del Inspector BOOM · versión ${APPV}`;
 }
 function renderInstall(){
@@ -1277,11 +1437,14 @@ function renderInstall(){
   c.hidden=true;
 }
 async function enterHome(){
-  await loadIdx();renderHome();show('home');
+  await loadIdx();await loadRecs();renderHome();show('home');
+  if(pendingRec){const o=pendingRec;pendingRec=null;try{const r=await addRec(o);openRec(r.o);}catch(e){toast(errMsg(e),'warn');}}
   processQueue();syncReceipts();
 }
 async function onHomeClick(e){
   const nb=e.target.closest('[data-new]');if(nb){newReport(nb.dataset.new);return;}
+  const rc=e.target.closest('[data-rec]');if(rc){openRec(rc.dataset.rec);return;}
+  if(e.target.closest('[data-recpaste]')){recPaste();return;}
   const del=e.target.closest('[data-delrid]');
   if(del){
     const it=idx.find(x=>x.rid===del.dataset.delrid);if(!it)return;
@@ -1448,6 +1611,12 @@ async function processQueue(){
       if(document.body.dataset.scr==='sent'&&$('#sentBody').dataset.rid===it.rid)sentView(it.rid,r.ok?{}:{phase:'queued',err:r.err});
       if(!r.ok)break;
     }
+    await loadRecs();
+    for(const r of recs.filter(x=>x.st==='cola')){
+      const res=await pushRec(r.o);
+      if(document.body.dataset.scr==='home')renderHome();
+      if(!res.ok)break;
+    }
   }finally{qBusy=false;}
 }
 /* limpieza: 15 días después de enviado, el reporte cifrado se borra del buzón (ya fue importado; la copia sigue en el teléfono) */
@@ -1464,6 +1633,15 @@ async function syncReceipts(){
       it.limpio=true;
     }
     if(viejos.length)await saveIdx();
+    await loadRecs();
+    const rv=recs.filter(x=>x.st==='env'&&!x.limpio&&x.rid&&x.subido&&Date.parse(x.subido)<lim).slice(0,3);
+    for(const r of rv){
+      let list=[];
+      try{list=await gh('GET',cpath(`entrantes/${r.rid}`));}catch(e){if(e.status===404){r.limpio=true;continue;}throw e;}
+      for(const f of (Array.isArray(list)?list:[]))await gh('DELETE',cpath(f.path),{message:'Limpieza',sha:f.sha});
+      r.limpio=true;
+    }
+    if(rv.length)await saveRecs();
   }catch(e){console.warn('limpieza',e);}finally{cleanBusy=false;}
 }
 
@@ -1497,7 +1675,7 @@ async function onSentClick(e){
 
 /* ---------- inicio de la app ---------- */
 async function init(){
-  buildStatic();bindEditor();renderLogo();
+  buildStatic();bindEditor();bindRec();renderLogo();
   $('#loginCard').addEventListener('click',onLoginClick);
   $('#loginCard').addEventListener('keydown',e=>{if(e.key==='Enter'){const b=$('#loginCard [data-l=login],#loginCard [data-l=activate],#loginCard [data-l=useCode]');if(b&&e.target.tagName!=='TEXTAREA')b.click();}});
   $('#scrHome').addEventListener('click',onHomeClick);
@@ -1509,6 +1687,10 @@ async function init(){
   setInterval(()=>{processQueue();syncReceipts();},90000);
   await probeBlobImages();
   const h=location.hash||'';
+  if(/[#&]rec=/.test(h)){
+    try{pendingRec=await parseRec(decodeURIComponent(h));}catch(err){toast(err.message,'warn');}
+    try{history.replaceState(null,'',location.pathname+location.search);}catch(_){}
+  }
   if(/[#&]act=/.test(h)){
     try{pendingAct=parseAct(decodeURIComponent(h));}catch(err){toast(err.message,'warn');}
     try{history.replaceState(null,'',location.pathname+location.search);}catch(_){}
@@ -1526,6 +1708,6 @@ if('serviceWorker' in navigator&&location.protocol==='https:'&&!window.__NO_SW){
   const hadCtl=!!navigator.serviceWorker.controller;let reloaded=false;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadCtl||reloaded||pendingAct||document.body.dataset.scr==='edit'||document.body.dataset.scr==='sent')return;reloaded=true;location.reload();});
 }
-window.__INSP={get state(){return state;},get idx(){return idx;},get cfg(){return cfg;},parseAct,payloadOf,pushReport,syncReceipts,saveIdx};
+window.__INSP={get recs(){return recs;},get state(){return state;},get idx(){return idx;},get cfg(){return cfg;},parseAct,payloadOf,pushReport,syncReceipts,saveIdx};
 init();
 })();
