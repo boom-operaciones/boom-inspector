@@ -901,7 +901,7 @@ async function mkSave(){
 let recs=[],recCur=null,pendingRec=null;
 const RV={ok:{t:'Corregida',c:'#2E7D32',i:'✓'},obs:{t:'Con observación',c:'#B7791F',i:'!'},no:{t:'No corregida',c:'#C62828',i:'✕'}};
 const RSTC={pend:'#7B4BB3',cola:'#E0A100',env:'#4CAF50'};
-const RCHIP={pend:'<span class="chip rv">Por revisar</span>',cola:'<span class="chip q">Por enviar</span>',env:'<span class="chip ok">Enviada ✓</span>'};
+const RCHIP={pend:'<span class="chip rcv">Por revisar</span>',cola:'<span class="chip q">Por enviar</span>',env:'<span class="chip ok">Enviada ✓</span>'};
 function b64uBytes(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
 async function inflateRaw(u){
   if(typeof DecompressionStream==='undefined')throw new Error('Este navegador no puede abrir la orden. Actualízalo e inténtalo de nuevo.');
@@ -1293,7 +1293,7 @@ function bindEditor(){
 /* =====================================================================
    APP DEL INSPECTOR: acceso, reportes en el teléfono y envío a Operaciones
    ===================================================================== */
-const APPV='1.3';
+const APPV='1.4';
 const API='https://api.github.com';
 let cfg=null,token=null,idx=[],installEvt=null,ro=false,pendingAct=null,sending=new Set();
 const MOV={'Ingreso a base':'Ingreso a patio','Salida de base':'Salida de patio'};

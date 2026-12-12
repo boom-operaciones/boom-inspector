@@ -1,5 +1,5 @@
 /* App del Inspector BOOM · service worker: funciona sin señal en patio */
-const CACHE = 'boom-inspector-1.3.04ada75e';
+const CACHE = 'boom-inspector-1.4.471d18fa';
 const FILES = ["./", "index.html", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "maskable-512.png", "apple-touch-icon.png", "logo-white.png", "jspdf.umd.min.js", "libheif-bundle.js", "heic2any.min.js"];
 
 self.addEventListener('install', e => {
